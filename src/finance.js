@@ -97,17 +97,18 @@ export function accountValue(account, txns, valuations, cutoff = localTodayIso()
   if (!last) return book;
   return sumMoney([last.value, book, -bookBalance(account, txns, valuationDate(last, today))]);
 }
-export function budgetMovementCategory(t, accountMap, categoryMap) {
+export function budgetMovementCategory(t, accountMap, categoryMap, historicalIds = new Set()) {
   const c = categoryMap.get(t.categoryId);
   // Solo movimenti che consumano fondi di un conto incluso nel budget.
   if (!isBudgetAccount(accountMap.get(t.accountId))) return '';
-  if (t.type === 'Expense') return c?.type === 'Expense' ? c.id : '__none__';
+  const id=c?.type==='Expense'?c.id:historicalIds.has(t.categoryId)?t.categoryId:'__none__';
+  if (t.type === 'Expense') return id;
   if (t.type === 'Transfer' && accountMap.has(t.toAccountId) && !isBudgetAccount(accountMap.get(t.toAccountId))) {
-    return c?.type === 'Expense' ? c.id : '__none__';
+    return id;
   }
   return '';
 }
-export function buildIndex(txns, categories, accounts, cutoff = localTodayIso()) {
+export function buildIndex(txns, categories, accounts, cutoff = localTodayIso(), historicalIds = new Set()) {
   const expC = {}, incC = {}, incCatC = {}, budgetC = {}, byMonth = {};
   const catMap = new Map(categories.map(c => [c.id,c]));
   const accMap = new Map(accounts.map(a => [a.id,a]));
@@ -123,14 +124,19 @@ export function buildIndex(txns, categories, accounts, cutoff = localTodayIso())
       add(incC, mo, a);
       add(bucket(incCatC, mo), categoryKey(t, catMap), a);
     }
-    const id = budgetMovementCategory(t, accMap, catMap);
+    const id = budgetMovementCategory(t, accMap, catMap, historicalIds);
     if (id) add(bucket(budgetC, mo), id, a);
   }
   const convert = o => Object.fromEntries(Object.entries(o).map(([m, v]) => [m, Object.fromEntries(Object.entries(v).map(([id,c]) => [id,euros(c)]))]));
   return { exp:convert(expC), inc:Object.fromEntries(Object.entries(incC).map(([m,c])=>[m,euros(c)])), incCat:convert(incCatC), budgetExp:convert(budgetC), byMonth };
 }
 export function buildBudgetLedger(accounts, categories, txns, budgets, cutoff = localTodayIso()) {
-  const index = buildIndex(txns, categories, accounts, cutoff);
+  const activeExpenseIds=new Set(categories.filter(c=>c.type==='Expense').map(c=>c.id));
+  // Un ID rimosso può essere ancora presente nelle assegnazioni: per il
+  // consuntivo rimane senza categoria, ma nel budget le sue spese storiche
+  // devono consumare le somme assegnate. Non si liberano fondi automaticamente.
+  const historicalIds=new Set(budgets.filter(b=>b.categoryId&&b.categoryId!=='__none__'&&validMonth(b.month)&&!activeExpenseIds.has(b.categoryId)).map(b=>b.categoryId));
+  const index = buildIndex(txns, categories, accounts, cutoff, historicalIds);
   const byCategory = new Map(), assigned = new Map();
   const entry = (id, m) => {
     if (!byCategory.has(id)) byCategory.set(id,new Map());
@@ -162,7 +168,7 @@ export function buildBudgetLedger(accounts, categories, txns, budgets, cutoff = 
   const cash = accountList => sumMoney(accountList.filter(isBudgetAccount).map(a => bookBalance(a,txns,cutoff)));
   const allocated = month => sumMoney([...ids].map(id => Math.max(0,at(id,month).available)));
   const ready = month => sumMoney([cash(accounts), -allocated(month)]);
-  return { at, ids:[...ids], cash:cash(accounts), allocated, ready, index };
+  return { at, ids:[...ids], historicalIds, cash:cash(accounts), allocated, ready, index };
 }
 export function parseCsv(text) {
   const src = String(text ?? '').replace(/^\uFEFF/, '');

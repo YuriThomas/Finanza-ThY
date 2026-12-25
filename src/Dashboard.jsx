@@ -1,5 +1,5 @@
 import React from 'react';
-import { INVEST_TYPES, LIQUID_TYPES, buildIndex, accountValue, bookBalance, asOfMonth, categoryKey, isActual, sumMoney, parseAmount, money, estimateCoverage, isBudgetAccount, lastValuation, valuationDate } from './finance.js';
+import { INVEST_TYPES, LIQUID_TYPES, buildIndex, accountValue, bookBalance, asOfMonth, categoryKey, isActual, sumMoney, parseAmount, money, estimateCoverage, isBudgetAccount, lastValuation, valuationDate, budgetMovementCategory } from './finance.js';
 export { INVEST_TYPES } from './finance.js';
 
 /*
@@ -484,6 +484,7 @@ export default function Dashboard({ app }){
 
   /* ---- Un unico indice, condiviso con il motore contabile ---- */
   const ledger=app.budgetLedger();
+  const historicalBudgetCats=[...ledger.historicalIds].map(id=>({id,name:catById[id]?.name||'Categoria storica · '+id,type:'Expense',group:'',synthetic:true}));
   const idx=ledger.index;
   const idxA=React.useMemo(()=>dash.accountId?buildIndex(st.transactions.filter(t=>t.accountId===dash.accountId||t.toAccountId===dash.accountId),st.categories,st.accounts,today):idx,[idx,st.transactions,st.categories,st.accounts,dash.accountId,today]);
   const valuationList=st.valuations||[];
@@ -525,7 +526,7 @@ export default function Dashboard({ app }){
     const linear=d>0?spent*D/d:spent;
     return money(d<=5?Math.max(spent,avg3(cid,mo)||linear):linear);
   };
-  const budgetRows=mo=>reportingCats.map(c=>{
+  const budgetRows=mo=>reportingCats.concat(historicalBudgetCats).map(c=>{
     const budget=budgetFunds(mo,c.id),spent=budgetAct(mo,c.id);
     if(budget<0.005&&Math.abs(spent)<0.005)return null;
     const forecast=forecastCat(c.id,mo),dev=money(forecast-budget),ratio=budget>0?forecast/budget:(forecast>0?Infinity:0);
@@ -643,7 +644,7 @@ export default function Dashboard({ app }){
     const accMap=new Map(st.accounts.map(a=>[a.id,a])),categoryMap=new Map(st.categories.map(c=>[c.id,c]));
     const daily=new Array(D+1).fill(0);
     for(const t of idx.byMonth[month]||[]){
-      const id=t.type==='Transfer'&&isBudgetAccount(accMap.get(t.accountId))&&accMap.has(t.toAccountId)&&!isBudgetAccount(accMap.get(t.toAccountId))?(categoryMap.get(t.categoryId)?.type==='Expense'?t.categoryId:'__none__'):(t.type==='Expense'&&isBudgetAccount(accMap.get(t.accountId))?categoryKey(t,categoryMap):'');
+      const id=budgetMovementCategory(t,accMap,categoryMap,ledger.historicalIds);
       if(chartSet.has(id)){const day=Number(t.date.slice(-2));daily[day]=money(daily[day]+pn(t.amount));}
     }
     const cumulative=daily.reduce((a,v,i)=>{a.push(money((i?a[i-1]:0)+v));return a;},[]);
