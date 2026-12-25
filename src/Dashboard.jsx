@@ -1,4 +1,6 @@
 import React from 'react';
+import { INVEST_TYPES, LIQUID_TYPES, buildIndex, accountValue, bookBalance, asOfMonth, categoryKey, isActual, sumMoney, parseAmount, money, estimateCoverage, isBudgetAccount, lastValuation, valuationDate } from './finance.js';
+export { INVEST_TYPES } from './finance.js';
 
 /*
  * Dashboard – costruita sulla "Guida alla costruzione dell'area Dashboard".
@@ -42,10 +44,6 @@ const ACC_CLASSES = [
   { key:'prev', label:'Previdenza', color:'#4bb6c9' },
   { key:'altro', label:'Altri beni', color:'#8b7cf6' },
 ];
-const LIQUID_TYPES = { 'Current Account':1, 'Card':1, 'Cash':1, 'Deposit':1 };
-// Conti valutati a valore di mercato (inserito a mano a fine mese).
-export const INVEST_TYPES = { 'Broker':1, 'Crypto':1, 'Pension Fund':1 };
-
 const MONO = "'JetBrains Mono',monospace";
 const PALETTE = ['#5b8def','#3ecf8e','#e2b341','#8b7cf6','#f0616d','#4bb6c9','#e08a4b','#c98bd0'];
 
@@ -83,42 +81,6 @@ function xirr(flows){
     if(flo * fm < 0){ hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
   }
   return mid;
-}
-
-function buildIndex(txns, parseNum){
-  const exp={}, inc={}, incCat={}, byMonth={};
-  for(const t of txns){
-    const mo=(t.date||'').slice(0,7); if(!mo) continue;
-    (byMonth[mo]||(byMonth[mo]=[])).push(t);
-    const a=parseNum(t.amount);
-    if(t.type==='Expense'){ const k=t.categoryId||'__none__'; const m=exp[mo]||(exp[mo]={}); m[k]=(m[k]||0)+a; }
-    else if(t.type==='Income'){ inc[mo]=(inc[mo]||0)+a; const k=t.categoryId||'__none__'; const m=incCat[mo]||(incCat[mo]={}); m[k]=(m[k]||0)+a; }
-  }
-  return { exp, inc, incCat, byMonth };
-}
-
-function buildBalances(accounts, txns, parseNum){
-  const delta={};
-  const add=(id,mo,v)=>{ if(!id||!mo) return; const m=delta[id]||(delta[id]={}); m[mo]=(m[mo]||0)+v; };
-  for(const t of txns){
-    const mo=(t.date||'').slice(0,7); const a=parseNum(t.amount);
-    if(t.type==='Income') add(t.accountId,mo,a);
-    else if(t.type==='Expense') add(t.accountId,mo,-a);
-    else if(t.type==='Transfer'){ add(t.accountId,mo,-a); add(t.toAccountId,mo,a); }
-  }
-  const series={};
-  accounts.forEach(acc=>{
-    const d=delta[acc.id]||{}; const keys=Object.keys(d).sort();
-    let run=0; const pref=keys.map(k=>(run+=d[k]));
-    series[acc.id]={ init:parseNum(acc.initialBalance), keys, pref, delta:d };
-  });
-  const at=(accId, mo)=>{
-    const s=series[accId]; if(!s) return 0;
-    let v=s.init; for(let i=0;i<s.keys.length;i++){ if(s.keys[i]<=mo) v=s.init+s.pref[i]; else break; }
-    return v;
-  };
-  const inflow=(accId, mo)=>{ const s=series[accId]; return s ? (s.delta[mo]||0) : 0; };
-  return { at, inflow };
 }
 
 /* ---------------- hook larghezza (grafici nitidi su qualsiasi schermo) ---------------- */
@@ -182,27 +144,25 @@ function Segmented({ C, options, value, onChange }){
   );
 }
 
-function KpiCard({ C, P, label, value, valueColor, compare, level, onClick }){
-  const l = level ? levelOf(level, P) : null;
-  return (
-    <button onClick={onClick} style={{ textAlign:'left', background:C.bg2, border:'1px solid '+C.b1, borderLeft:'3px solid '+(l ? l.color : C.b3), borderRadius:'12px', padding:'14px 15px', cursor: onClick ? 'pointer' : 'default', color:C.t0, minWidth:0, display:'flex', flexDirection:'column', gap:'6px' }}>
-      <span style={{ fontSize:'12px', color:C.t1, fontWeight:600 }}>{label}</span>
-      <span style={{ fontFamily:MONO, fontSize:'21px', fontWeight:600, color: valueColor || C.t0, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{value}</span>
-      <span style={{ display:'flex', alignItems:'center', gap:'6px', fontSize:'11.5px', color:C.t2, lineHeight:1.35 }}>
-        {level ? <Light level={level} P={P} size={15} /> : null}
-        <span>{compare}</span>
-      </span>
-    </button>
-  );
+function KpiCard({C,P,label,value,valueColor,compare,level,onClick}){
+  const l=level?levelOf(level,P):null;
+  const Tag=onClick?'button':'div';
+  return <Tag onClick={onClick} className="fp-kpi" style={{textAlign:'left',background:C.bg2,border:'1px solid '+C.b1,borderRadius:'14px',padding:'15px',cursor:onClick?'pointer':'default',color:C.t0,minWidth:0,display:'flex',flexDirection:'column',gap:'7px'}}>
+    <span style={{fontSize:'12px',color:C.t1,fontWeight:600,display:'flex',alignItems:'center',justifyContent:'space-between',gap:6}}>{label}{onClick?<span aria-hidden="true" style={{color:P.accent}}>›</span>:null}</span>
+    <span className="fp-kpi-value" style={{fontFamily:MONO,fontWeight:650,color:valueColor||C.t0,overflowWrap:'anywhere'}}>{value}</span>
+    <span style={{display:'flex',alignItems:'center',gap:'6px',fontSize:'12px',color:C.t2,lineHeight:1.4}}>
+      {l?<Light level={level} P={P} size={15}/>:null}<span>{compare}</span>
+    </span>
+  </Tag>;
 }
 
 /* Barra orizzontale con tacca del periodo precedente (guida, Spese – grafico A). */
 function HBar({ C, P, label, sub, value, prev, max, color, rightText, onClick, active }){
-  const w = max > 0 ? Math.max(1.5, (value/max)*100) : 0;
+  const w=max>0&&value>0?Math.min(100,Math.max(1.5,value/max*100)):0;
   const tick = (prev != null && max > 0) ? Math.min(100, (prev/max)*100) : null;
   return (
     <div onClick={onClick} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
-      onKeyDown={onClick ? (e)=>{ if(e.key==='Enter') onClick(); } : undefined}
+      onKeyDown={onClick ? (e)=>{ if(e.key==='Enter'||e.key===' '){e.preventDefault();onClick();} } : undefined}
       style={{ cursor: onClick ? 'pointer' : 'default', padding:'6px 8px', margin:'0 -8px', borderRadius:'8px', background: active ? 'rgba(91,141,239,0.10)' : 'transparent' }}>
       <div style={{ display:'flex', justifyContent:'space-between', gap:'10px', fontSize:'12.5px', marginBottom:'5px' }}>
         <span style={{ fontWeight:600, minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{label}{sub ? <span style={{ color:C.t2, fontWeight:500 }}>{'  '}{sub}</span> : null}</span>
@@ -331,9 +291,11 @@ function IncomeExpenseChart({ C, P, labels, income, expense, onMonth, aColor, bC
   const [ref, W] = useWidth();
   const H = 220, l = 42, r = 10, t = 10, b = 24;
   const n = labels.length; const iw = Math.max(10, W-l-r), ih = H-t-b;
-  const maxY = niceMax(Math.max(1, ...income, ...expense) * 1.05);
+  const maxY=niceMax(Math.max(1,...income,...expense)*1.05);
+  const minY=Math.min(0,...income,...expense);
+  const lo=minY<0?-niceMax(-minY):0;
   const x = (i) => l + (n>1 ? (i/(n-1))*iw : iw/2);
-  const y = (v) => t + ih - (v/maxY)*ih;
+  const y=(v)=>t+ih-((v-lo)/(maxY-lo))*ih;
   const polys = [];
   for(let i=0;i<n-1;i++){
     const d0 = income[i]-expense[i], d1 = income[i+1]-expense[i+1];
@@ -350,7 +312,7 @@ function IncomeExpenseChart({ C, P, labels, income, expense, onMonth, aColor, bC
   return (
     <div ref={ref} style={{ width:'100%' }}>
       <svg width={W} height={H} style={{ display:'block' }} role="img" aria-label={aria || 'Entrate e spese negli ultimi mesi'}>
-        {[0, maxY/2, maxY].map((v,i)=>(<g key={i}><line x1={l} x2={l+iw} y1={y(v)} y2={y(v)} stroke={C.b1} /><text x={l-6} y={y(v)+4} textAnchor="end" fontSize="10.5" fill={C.t2}>{fmtK(v)}</text></g>))}
+        {(lo<0?[lo,0,maxY]:[0,maxY/2,maxY]).map((v,i)=>(<g key={i}><line x1={l} x2={l+iw} y1={y(v)} y2={y(v)} stroke={C.b1} /><text x={l-6} y={y(v)+4} textAnchor="end" fontSize="10.5" fill={C.t2}>{fmtK(v)}</text></g>))}
         {polys.map((p,i)=>(<polygon key={i} points={p.pts.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ')} fill={p.pos ? P.green : P.red} opacity="0.2" />))}
         <path d={path(expense)} fill="none" stroke={bColor || '#e08a4b'} strokeWidth="2.2" strokeLinejoin="round" strokeDasharray={bDash || undefined} />
         <path d={path(income)} fill="none" stroke={aColor || '#5b8def'} strokeWidth="2.2" strokeLinejoin="round" />
@@ -381,7 +343,7 @@ function SavingsBars({ C, P, labels, savings, rates, onMonth }){
   const yr = (v) => t + ih - ((v-rMin)/((rMax-rMin)||1))*ih;
   const slot = iw/n; const bw = Math.min(24, slot*0.55); const cx = (i) => l + slot*i + slot/2;
   const lp = (vals) => { let d=''; let s=false; vals.forEach((v,i)=>{ if(v==null){ s=false; return; } d+=(s?'L':'M')+cx(i).toFixed(1)+' '+yr(v).toFixed(1)+' '; s=true; }); return d; };
-  const avg = ma3(rates.map(v=>v==null?0:v));
+  const avg=rates.map((v,i)=>i<2||rates.slice(i-2,i+1).some(x=>x==null)?null:sum(rates.slice(i-2,i+1))/3);
   const every = n > 8 && W < 520 ? 2 : 1;
   return (
     <div ref={ref} style={{ width:'100%' }}>
@@ -483,9 +445,13 @@ export default function Dashboard({ app }){
   const mask = (s) => app.mask(s);
   const today = app.today();
   const cur = today.slice(0,7);
-  const month = dash.month || cur;
+  const requestedMonth=dash.month||cur;
+  const month=(dash.tab!=='budgetvs'&&requestedMonth>cur)?cur:requestedMonth;
   const tab = DASH_TABS.some(x=>x[0]===dash.tab) ? dash.tab : 'overview';
-  const setDash = (patch) => app.setState({ dash: Object.assign({}, app.state.dash, patch) });
+  const setDash=patch=>{
+    if(patch.tab&&patch.tab!==dash.tab){app.goDashTab(patch.tab);if(patch.period)app.setState(prev=>({dash:{...prev.dash,period:patch.period}}));return;}
+    app.setState(prev=>({dash:{...prev.dash,...patch},...(patch.month&&dash.tab==='budgetvs'?{month:patch.month}:{})}));
+  };
   const abbr = (mo) => app.monthAbbr(mo);
   const [showAllCats, setShowAllCats] = React.useState(false);
   const [plan, setPlan] = React.useState(null);
@@ -496,8 +462,9 @@ export default function Dashboard({ app }){
 
   /* ---- impostazioni (target risparmio e regola 50/30/20, salvati nel record Settings) ---- */
   const settings = (app.store && app.store.get('Settings','settings')) || {};
-  const savingsTarget = settings.savingsTarget != null ? pn(settings.savingsTarget) : 20;
-  const rule = Object.assign({ needs:50, wants:30, savings:20 }, settings.rule || {});
+  const savingsTarget=settings.savingsTarget!=null?pn(settings.savingsTarget):20;
+  const rule={needs:50,wants:30,savings:20,...(settings.rule||{})};
+  const [ruleDraft,setRuleDraft]=React.useState(null);
   const saveSettings = (patch) => {
     const s = app.store; if(!s) return;
     if(s.get('Settings','settings')) s.update('Settings','settings',patch); else s.create('Settings', Object.assign({ id:'settings' }, patch));
@@ -510,93 +477,66 @@ export default function Dashboard({ app }){
   const catById = {}; st.categories.forEach(c => { catById[c.id] = c; });
   const macroOf = (cid) => { const c = catById[cid]; if(!c) return 'essenziali'; return groupMacro[c.group||''] || 'essenziali'; };
   const expenseCats = st.categories.filter(c => c.type==='Expense');
-  const spendCats = expenseCats.filter(c => macroOf(c.id) !== 'risparmio');
+  const uncategorized={id:'__none__',name:'Senza categoria',type:'Expense',group:'',synthetic:true};
+  const spendCats=expenseCats.filter(c=>macroOf(c.id)!=='risparmio').concat(uncategorized);
+  const reportingCats=expenseCats.concat(uncategorized);
   const catName = (cid) => cid==='__none__' ? 'Senza categoria' : ((catById[cid]||{}).name || 'Senza categoria');
 
-  /* ---- indici (calcolati una volta per cambio dati, non a ogni render) ---- */
-  const idx = React.useMemo(() => buildIndex(st.transactions, pn), [st.transactions]); // eslint-disable-line react-hooks/exhaustive-deps
-  const idxA = React.useMemo(() => dash.accountId ? buildIndex(st.transactions.filter(t => t.accountId===dash.accountId || t.toAccountId===dash.accountId), pn) : idx, [idx, st.transactions, dash.accountId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bal = React.useMemo(() => buildBalances(st.accounts, st.transactions, pn), [st.accounts, st.transactions]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bud = React.useMemo(() => { const m={}; st.budgets.forEach(b => { if(!b.month) return; (m[b.month]||(m[b.month]={}))[b.categoryId] = pn(b.assigned); }); return m; }, [st.budgets]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* ---- valore di mercato degli investimenti (modalità A: valutazioni mensili inserite a mano) ---- */
-  const isInvest = (a) => !!(a && INVEST_TYPES[a.type]);
-  const valuations = app.store ? app.store.all('Valuations') : [];
-  const valsByAcc = {};
-  valuations.forEach(v => { (valsByAcc[v.accountId] || (valsByAcc[v.accountId] = [])).push(v); });
-  Object.keys(valsByAcc).forEach(k => valsByAcc[k].sort((a,b) => a.month.localeCompare(b.month)));
-  const lastValAt = (accId, mo) => { let r = null; for(const v of (valsByAcc[accId] || [])){ if(v.month <= mo) r = v; else break; } return r; };
-  // Valore a fine mese: ultima valutazione + movimenti successivi; senza valutazioni resta il saldo contabile.
-  const accVal = (a, mo) => {
-    const book = bal.at(a.id, mo);
-    if(!isInvest(a)) return book;
-    const v = lastValAt(a.id, mo);
-    return v ? pn(v.value) + (book - bal.at(a.id, v.month)) : book;
-  };
-  // Flussi esterni dei conti di investimento (prospettiva dell'investitore: versamento < 0, prelievo > 0).
-  const invFlows = React.useMemo(() => {
-    const m = {}; const first = {};
-    const push = (id, date, v) => { (m[id] || (m[id] = [])).push({ date, v }); };
-    st.transactions.forEach(t => {
-      const d = t.date || ''; if(!d) return;
-      [t.accountId, t.toAccountId].forEach(id => { if(id && (!first[id] || d < first[id])) first[id] = d; });
-      if(t.type !== 'Transfer') return;
-      const a = pn(t.amount);
-      push(t.toAccountId, d, -a);
-      push(t.accountId, d, a);
+  /* ---- Un unico indice, condiviso con il motore contabile ---- */
+  const ledger=app.budgetLedger();
+  const idx=ledger.index;
+  const idxA=React.useMemo(()=>dash.accountId?buildIndex(st.transactions.filter(t=>t.accountId===dash.accountId||t.toAccountId===dash.accountId),st.categories,st.accounts,today):idx,[idx,st.transactions,st.categories,st.accounts,dash.accountId,today]);
+  const valuationList=st.valuations||[];
+  const valuations=valuationList;
+  const valsByAcc={};
+  valuations.forEach(v=>(valsByAcc[v.accountId]||(valsByAcc[v.accountId]=[])).push(v));
+  Object.keys(valsByAcc).forEach(id=>valsByAcc[id].sort((a,b)=>a.month.localeCompare(b.month)));
+  const isInvest=a=>!!(a&&INVEST_TYPES[a.type]);
+  const cutoff=mo=>asOfMonth(mo,today);
+  const accVal=(a,mo)=>accountValue(a,st.transactions,valuations,cutoff(mo),today);
+  const bookAt=(a,mo)=>bookBalance(a,st.transactions,cutoff(mo));
+  const invFlows=React.useMemo(()=>{
+    const m={},first={};
+    const push=(id,date,v)=>{if(id)(m[id]||(m[id]=[])).push({date,v});};
+    st.transactions.forEach(t=>{
+      if(!isActual(t,today))return;
+      const d=t.date;[t.accountId,t.toAccountId].forEach(id=>{if(id&&(!first[id]||d<first[id]))first[id]=d;});
+      if(t.type==='Transfer'){const a=pn(t.amount);push(t.toAccountId,d,-a);push(t.accountId,d,a);}
     });
-    return { m, first };
-  }, [st.transactions]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const spentCat = (ix, mo, cid) => ((ix.exp[mo]||{})[cid]) || 0;
-  const budCat = (mo, cid) => ((bud[mo]||{})[cid]) || 0;
-  const elapsedOf = (mo) => mo < cur ? daysIn(mo) : (mo === cur ? parseInt(today.slice(8,10),10) : 0);
-  const spentFor = (ix, mo, cats) => sum(cats.map(c => spentCat(ix, mo, c.id)));
-  const catsOfMacro = (keys) => expenseCats.filter(c => keys.indexOf(macroOf(c.id)) > -1);
+    return {m,first};
+  },[st.transactions,today]);
+  const spentCat=(ix,mo,cid)=>((ix.exp[mo]||{})[cid])||0;
+  const budCat=(mo,cid)=>ledger.at(cid,mo).assigned;
+  const budgetAct=(mo,cid)=>ledger.at(cid,mo).spent;
+  const budgetFunds=(mo,cid)=>Math.max(0,money(ledger.at(cid,mo).carry+budCat(mo,cid)));
+  const elapsedOf=mo=>mo<cur?daysIn(mo):(mo===cur?parseInt(today.slice(8,10),10):0);
+  const spentFor=(ix,mo,cats)=>sumMoney(cats.map(c=>spentCat(ix,mo,c.id)));
+  const catsOfMacro=keys=>reportingCats.filter(c=>keys.includes(macroOf(c.id)));
 
   /* ---- forecast per categoria (guida, pagina 3) ---- */
-  const avg3 = (cid, mo) => (spentCat(idx, addM(mo,-1), cid) + spentCat(idx, addM(mo,-2), cid) + spentCat(idx, addM(mo,-3), cid)) / 3;
-  const forecastCat = (cid, mo) => {
-    const spent = spentCat(idx, mo, cid); const budget = budCat(mo, cid);
-    if(mo < cur) return spent;
-    if(mo > cur) return Math.max(spent, budget);
-    const D = daysIn(mo), d = elapsedOf(mo);
-    // Le spese fisse non si proiettano in modo lineare: si somma solo quanto resta da pagare.
-    if(macroOf(cid) === 'fisse') return spent + Math.max(0, budget - spent);
-    const linear = d > 0 ? spent + (spent / d) * (D - d) : spent;
-    // Nei primi 5 giorni il ritmo lineare è poco affidabile: media dei 3 mesi precedenti.
-    if(d <= 5){ const a = avg3(cid, mo); return a > 0 ? Math.max(spent, a) : Math.max(spent, linear); }
-    return linear;
+  const historyStart=app.earliestMonth();
+  const avg3=(cid,mo)=>{const prev=[1,2,3].map(i=>addM(mo,-i)).filter(m=>m>=historyStart);return prev.length?sumMoney(prev.map(m=>budgetAct(m,cid)))/prev.length:0;};
+  const forecastCat=(cid,mo)=>{
+    const spent=budgetAct(mo,cid),budget=budgetFunds(mo,cid);
+    if(mo<cur)return spent;
+    if(mo>cur)return budget;
+    const d=elapsedOf(mo),D=daysIn(mo),mk=macroOf(cid);
+    if(mk==='fisse'||mk==='risparmio')return Math.max(spent,budget);
+    const linear=d>0?spent*D/d:spent;
+    return money(d<=5?Math.max(spent,avg3(cid,mo)||linear):linear);
   };
-  const budgetRows = (mo) => spendCats.map(c => {
-    const budget = budCat(mo, c.id), spent = spentCat(idx, mo, c.id);
-    if(budget < 0.005 && spent < 0.005) return null;
-    const forecast = forecastCat(c.id, mo);
-    const dev = forecast - budget;
-    const ratio = budget > 0 ? forecast / budget : (forecast > 0 ? Infinity : 0);
-    const level = ratio < 0.9 ? 'ok' : (ratio <= 1 ? 'warn' : 'bad');
-    const devPct = budget > 0 ? (dev / budget) * 100 : null;
-    const significant = Math.abs(dev) > 20 && (devPct == null || Math.abs(devPct) > 10);
-    return { id:c.id, name:c.name, group:c.group||'', macro:macroOf(c.id), budget, spent, forecast, dev, devPct, ratio, level, significant, consumed: budget>0 ? (spent/budget)*100 : null };
-  }).filter(Boolean).sort((a,b) => b.dev - a.dev);
-
-  /* ---- "Disponibile del mese" a un certo giorno (guida, card KPI 1) ---- */
-  const fixedCats = catsOfMacro(['fisse']);
-  const savingCats = catsOfMacro(['risparmio']);
-  const availableAt = (mo, day) => {
-    const D = daysIn(mo); const list = (idx.byMonth[mo]||[]).filter(t => parseInt((t.date||'').slice(8,10),10) <= day);
-    let income = 0; const spentBy = {};
-    list.forEach(t => { const a = pn(t.amount); if(t.type==='Income') income += a; else if(t.type==='Expense'){ const k=t.categoryId||'__none__'; spentBy[k]=(spentBy[k]||0)+a; } });
-    const spent = sum(spendCats.map(c => spentBy[c.id]||0)) + (spentBy.__none__||0);
-    const fixedResidual = day < D ? sum(fixedCats.map(c => Math.max(0, budCat(mo,c.id) - (spentBy[c.id]||0)))) : 0;
-    const savingsPlanned = sum(savingCats.map(c => budCat(mo, c.id)));
-    return { value: income - spent - fixedResidual - savingsPlanned, income, spent, fixedResidual, savingsPlanned };
-  };
-
-  const netWorthAt = (mo) => sum(st.accounts.map(a => accVal(a, mo)));
-  const liquidAt = (mo) => sum(st.accounts.filter(a => a.onBudget!==false && LIQUID_TYPES[a.type]).map(a => bal.at(a.id, mo)));
-  const drill = (from, to, extra) => app.setState({ view:'transactions', drawerOpen:false, txnLimit:150, filters: Object.assign({ from, to, accountId: dash.accountId||'', categoryId:'', type:'', search:'' }, extra||{}) });
-  const drillMonth = (mo, extra) => drill(mo+'-01', app.lastDayOf(mo), extra);
+  const budgetRows=mo=>reportingCats.map(c=>{
+    const budget=budgetFunds(mo,c.id),spent=budgetAct(mo,c.id);
+    if(budget<0.005&&Math.abs(spent)<0.005)return null;
+    const forecast=forecastCat(c.id,mo),dev=money(forecast-budget),ratio=budget>0?forecast/budget:(forecast>0?Infinity:0);
+    const level=ratio>1?'bad':(ratio>=.9?'warn':'ok'),devPct=budget>0?dev/budget*100:null;
+    return {id:c.id,name:c.name,group:c.group||'',macro:macroOf(c.id),budget,spent,forecast,dev,devPct,ratio,level,significant:Math.abs(dev)>20&&(devPct==null||Math.abs(devPct)>10),consumed:budget>0?spent/budget*100:null};
+  }).filter(Boolean).sort((a,b)=>b.dev-a.dev);
+  const fixedCats=catsOfMacro(['fisse']),savingCats=catsOfMacro(['risparmio']);
+  const netWorthAt=mo=>sumMoney(st.accounts.map(a=>accVal(a,mo)));
+  const liquidAt=mo=>sumMoney(st.accounts.filter(a=>isBudgetAccount(a)&&LIQUID_TYPES[a.type]).map(a=>bookAt(a,mo)));
+  const drill=(from,to,extra)=>{app.setState({view:'transactions',drawerOpen:false,txnLimit:150,selectedTxnIds:{},filters:{from,to:to>today?today:to,accountId:dash.accountId||'',categoryId:'',type:'',search:'',status:'actual',...extra}});app.scrollTop();};
+  const drillMonth=(mo,extra)=>drill(mo+'-01',app.lastDayOf(mo),extra);
 
   /* ---- periodo per Spese / Entrate ---- */
   const periodKey = dash.period || '1';
@@ -606,11 +546,13 @@ export default function Dashboard({ app }){
   })();
   const prevPeriodMonths = periodKey === 'ytd' ? periodMonths.map(m => addM(m,-12)) : periodMonths.map(m => addM(m, -periodMonths.length));
   const periodLabel = periodMonths.length > 1 ? abbr(periodMonths[0]) + ' – ' + abbr(periodMonths[periodMonths.length-1]) : app.monthLabel(month);
-  const prevLabel = periodKey === 'ytd' ? 'stesso periodo ' + (parseInt(month.slice(0,4),10)-1) : (periodMonths.length > 1 ? 'periodo precedente' : abbr(addM(month,-1)));
+  const prevLabel=(periodKey==='ytd'?'stesso periodo '+(parseInt(month.slice(0,4),10)-1):(periodMonths.length>1?'periodo precedente':abbr(addM(month,-1))))+(month===cur?' (stessi giorni)':'');
+  const prevEnd=prevPeriodMonths.at(-1), prevCutoff=prevEnd+'-'+String(Math.min(Number(today.slice(-2)),daysIn(prevEnd))).padStart(2,'0');
+  const prevIdxA=React.useMemo(()=>month===cur?buildIndex(st.transactions.filter(t=>(!dash.accountId||t.accountId===dash.accountId||t.toAccountId===dash.accountId)&&t.date<=prevCutoff),st.categories,st.accounts,today):idxA,[month,cur,st.transactions,st.categories,st.accounts,dash.accountId,prevCutoff,today,idxA]);
 
   /* ============================== intestazione ============================== */
   const onTouchStart = (e) => { touchX.current = e.touches && e.touches[0] ? e.touches[0].clientX : null; };
-  const onTouchEnd = (e) => { if(touchX.current == null) return; const dx = (e.changedTouches[0].clientX - touchX.current); touchX.current = null; if(Math.abs(dx) > 50) setDash({ month: addM(month, dx < 0 ? 1 : -1) }); };
+  const onTouchEnd = (e) => { if(touchX.current == null) return; const dx = (e.changedTouches[0].clientX - touchX.current); touchX.current = null; if(Math.abs(dx)>50){const next=addM(month,dx<0?1:-1);if(tab==='budgetvs'||next<=cur)setDash({month:next});} };
   const monthBtn = { width:'32px', height:'32px', borderRadius:'8px', border:'1px solid '+C.b2, background:C.bg1, color:C.t0, cursor:'pointer', fontSize:'16px', lineHeight:1 };
   const selectStyle = { padding:'7px 10px', background:C.bg1, border:'1px solid '+C.b2, borderRadius:'9px', color:C.t0, fontSize:'13px', fontWeight:500, maxWidth:'100%' };
   const usesPeriod = tab === 'spese' || tab === 'entrate';
@@ -620,7 +562,7 @@ export default function Dashboard({ app }){
       <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd} style={{ display:'flex', alignItems:'center', gap:'8px' }}>
         <button aria-label="Mese precedente" style={monthBtn} onClick={() => setDash({ month: addM(month,-1) })}>‹</button>
         <div style={{ minWidth:'128px', textAlign:'center', fontWeight:700, fontSize:'15px' }}>{app.monthLabel(month)}</div>
-        <button aria-label="Mese successivo" style={monthBtn} onClick={() => setDash({ month: addM(month,1) })}>›</button>
+        <button aria-label="Mese successivo" disabled={tab!=='budgetvs'&&month>=cur} style={{...monthBtn,opacity:tab!=='budgetvs'&&month>=cur ? .35 : 1}} onClick={()=>setDash({month:addM(month,1)})}>›</button>
         {month !== cur ? <button onClick={() => setDash({ month: cur })} style={{ marginLeft:'4px', padding:'6px 10px', borderRadius:'8px', border:'none', background:'transparent', color:P.accent, fontWeight:600, fontSize:'12.5px', cursor:'pointer' }}>Oggi</button> : null}
       </div>
       {usesPeriod ? (
@@ -664,7 +606,7 @@ export default function Dashboard({ app }){
       })}
     </div>
   );
-  const unclassifiedNote = (unclassified > 0 && (tab==='overview' || tab==='spese' || tab==='entrate' || tab==='budgetvs')) ? (
+  const unclassifiedNote = (unclassified > 0 && (tab==='spese' || tab==='entrate' || tab==='budgetvs')) ? (
     <div style={{ padding:'12px 14px', marginBottom:'16px', borderRadius:'10px', background: isLight ? '#fbf1e1' : 'rgba(226,179,65,0.10)', border:'1px solid '+(isLight ? '#ecd3a8' : 'rgba(226,179,65,0.25)'), fontSize:'12.5px', color:C.t0 }}>
       <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'10px', flexWrap:'wrap' }}>
         <span style={{ lineHeight:1.45 }}>{unclassified === 1 ? '1 gruppo non ha' : unclassified + ' gruppi non hanno'} un macro-gruppo: per ora {unclassified === 1 ? 'conta' : 'contano'} come «Variabili essenziali».</span>
@@ -683,133 +625,86 @@ export default function Dashboard({ app }){
   ) : null;
 
   const grid2 = { display:'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(2, minmax(0,1fr))', gap:'16px' };
-  const kpiGrid = { display:'grid', gridTemplateColumns: isMobile ? 'repeat(2, minmax(0,1fr))' : 'repeat(auto-fit, minmax(170px, 1fr))', gap:'12px', marginBottom:'16px' };
+  const kpiGrid={display:'grid',gridTemplateColumns:isMobile?'repeat(2,minmax(0,1fr))':'repeat(auto-fit,minmax(180px,1fr))',gap:isMobile?'10px':'14px',marginBottom:'16px'};
 
   /* ============================== 1. PANORAMICA ============================== */
-  const renderOverview = () => {
-    const D = daysIn(month), d = elapsedOf(month);
-    const mode = dash.chartMode === 'variable' ? 'variable' : 'all';
-    const prev = addM(month, -1);
-    // KPI 1 – Disponibile del mese, confronto con lo stesso giorno del mese scorso
-    const avNow = availableAt(month, d);
-    const avPrev = availableAt(prev, Math.min(d || daysIn(prev), daysIn(prev)));
-    // KPI 2 – Budget consumato vs % di mese trascorso
-    const budTot = sum(spendCats.map(c => budCat(month, c.id)));
-    const spentTot = spentFor(idx, month, spendCats) + spentCat(idx, month, '__none__');
-    const consumed = budTot > 0 ? (spentTot / budTot) * 100 : null;
-    const timePct = (d / D) * 100;
-    const consumedLevel = consumed == null ? null : (consumed <= timePct ? 'ok' : (consumed <= timePct + 10 ? 'warn' : 'bad'));
-    // KPI 3 – Tasso di risparmio vs obiettivo e media 3 mesi
-    const incomeM = idx.inc[month] || 0;
-    const rate = incomeM > 0 ? ((incomeM - spentTot) / incomeM) * 100 : null;
-    const prev3 = [1,2,3].map(k => addM(month,-k));
-    const inc3 = sum(prev3.map(m => idx.inc[m]||0)), sp3 = sum(prev3.map(m => spentFor(idx, m, spendCats)));
-    const rate3 = inc3 > 0 ? ((inc3 - sp3) / inc3) * 100 : null;
-    const rateLevel = rate == null ? null : (rate >= savingsTarget ? 'ok' : (rate >= 10 ? 'warn' : 'bad'));
-    // KPI 4 – Patrimonio netto vs fine mese precedente
-    const nw = netWorthAt(month), nwPrev = netWorthAt(prev); const nwDelta = nw - nwPrev;
-    const nwPct = Math.abs(nwPrev) > 0.5 ? (nwDelta / Math.abs(nwPrev)) * 100 : null;
-    // KPI 5 – Fondo emergenza in mesi di spese essenziali
-    const essCats = catsOfMacro(['fisse','essenziali']);
-    const essAvg = sum(prev3.map(m => spentFor(idx, m, essCats))) / 3;
-    const liquid = liquidAt(month);
-    const efMonths = essAvg > 0 ? liquid / essAvg : null;
-    const efLevel = efMonths == null ? null : (efMonths < 3 ? 'bad' : (efMonths <= 6 ? 'warn' : 'ok'));
-
-    const kpis = [
-      { label:'Disponibile del mese', value: e0(avNow.value), valueColor: avNow.value < 0 ? P.red : C.t0, level: avNow.value < 0 ? 'bad' : null,
-        compare: (month === cur ? 'Allo stesso giorno di ' : 'A fine ') + abbr(prev) + ': ' + e0(avPrev.value), onClick: () => setDash({ tab:'budgetvs' }) },
-      { label:'Budget consumato', value: consumed == null ? '—' : pctTxt(consumed), level: consumedLevel,
-        compare: consumed == null ? 'Nessun budget per questo mese' : 'Mese trascorso: ' + pctTxt(timePct), onClick: () => setDash({ tab:'budgetvs' }) },
-      { label:'Tasso di risparmio', value: pctTxt(rate), level: rateLevel,
-        compare: 'Obiettivo ' + Math.round(savingsTarget) + '% · media 3 mesi ' + pctTxt(rate3), onClick: () => setDash({ tab:'entrate', period:'12' }) },
-      { label:'Patrimonio netto', value: mask(e0(nw)),
-        compare: (nwDelta >= 0 ? '▲ ' : '▼ ') + mask(signed(nwDelta)) + (nwPct != null ? ' (' + signedPct(nwPct) + ')' : '') + ' su ' + abbr(prev), onClick: () => setDash({ tab:'patrimonio' }) },
-      { label:'Fondo emergenza', value: efMonths == null ? '—' : (efMonths.toFixed(1).replace('.',',') + ' mesi'), level: efLevel,
-        compare: efMonths == null ? 'Servono 3 mesi di spese essenziali' : 'Obiettivo 3–6 mesi di spese essenziali', onClick: () => setDash({ tab:'patrimonio' }) },
-    ];
-
-    // Grafico spesa cumulata vs budget
-    const chartCats = mode === 'variable' ? catsOfMacro(VARIABLE_MACROS) : spendCats;
-    const chartSet = {}; chartCats.forEach(c => { chartSet[c.id] = 1; }); if(mode==='all') chartSet.__none__ = 1;
-    const daily = new Array(D+1).fill(0);
-    (idx.byMonth[month]||[]).forEach(t => { if(t.type==='Expense' && chartSet[t.categoryId||'__none__']){ const dd = parseInt((t.date||'').slice(8,10),10); if(dd>=1 && dd<=D) daily[dd] += pn(t.amount); } });
-    const cumul = daily.reduce((acc,v,i) => { acc.push((i ? acc[i-1] : 0) + v); return acc; }, []);
-    const chartBudget = sum(chartCats.map(c => budCat(month, c.id)));
-    const chartForecast = sum(chartCats.map(c => forecastCat(c.id, month))) + (mode==='all' ? spentCat(idx, month, '__none__') : 0);
-    const idealNow = chartBudget * d / D;
-    const ratioNow = idealNow > 0 ? cumul[d] / idealNow : 0;
-    const lineLevel = ratioNow <= 1 ? 'ok' : (ratioNow <= 1.1 ? 'warn' : 'bad');
-    const lineColor = levelOf(lineLevel, P).color;
-
-    const worst = budgetRows(month).filter(r => r.budget > 0).slice(0, 5);
-    const maxWorst = Math.max(1, ...worst.map(r => Math.max(r.budget, r.forecast)));
-    const latest = st.transactions.slice().sort((a,b) => (b.date||'').localeCompare(a.date||'')).slice(0,5);
-    const accName = (id) => ((st.accounts.find(a => a.id===id))||{}).name || '—';
-
-    return (
-      <React.Fragment>
-        <div style={{ fontSize:'12.5px', color:C.t1, marginBottom:'10px' }}>Liquidità sui conti di budget: <b style={{ fontFamily:MONO, color:C.t0 }}>{mask(e0(liquid))}</b></div>
-        <div style={kpiGrid}>{kpis.map((k,i) => <KpiCard key={i} C={C} P={P} {...k} />)}</div>
-        <Panel C={C} title="Spesa cumulata vs budget" style={{ marginBottom:'16px' }}
-          sub={chartBudget > 0 ? ('Budget ' + e0(chartBudget) + ' · speso ' + e0(cumul[d]) + (month===cur ? ' · previsione a fine mese ' + e0(chartForecast) : '')) : 'Assegna un budget alle categorie per vedere la traiettoria ideale.'}
-          right={<Segmented C={C} value={mode} onChange={(v)=>setDash({ chartMode:v })} options={[['all','Tutte'],['variable','Solo variabili']]} />}>
-          {month > cur ? <Empty C={C} text="Questo mese non è ancora iniziato." /> : (
-            <React.Fragment>
-              <CumulativeChart C={C} P={P} D={D} budget={chartBudget} actual={cumul} elapsed={d} forecastEnd={month===cur ? chartForecast : null} lineColor={lineColor}
-                onDay={(day) => { const iso = month + '-' + String(day).padStart(2,'0'); drill(iso, iso, { type:'Expense' }); }} />
-              <Legend C={C} items={[{ color:C.t2, label:'Budget ideale', dash:'5 4' }, { color:lineColor, label:'Spesa reale' }, { color:lineColor, label:'Proiezione', dash:'1.5 4' }, { color:P.red, label:'Sopra il ritmo ideale' }]} />
-            </React.Fragment>
-          )}
-        </Panel>
-        <div style={grid2}>
-          <Panel C={C} title="Categorie da tenere d'occhio" sub="Le 5 con lo scostamento previsto peggiore rispetto al budget." right={<button onClick={() => setDash({ tab:'budgetvs' })} style={{ border:'none', background:'transparent', color:P.accent, fontWeight:600, fontSize:'12.5px', cursor:'pointer', whiteSpace:'nowrap' }}>Vedi tutte</button>}>
-            {worst.length === 0 ? <Empty C={C} text="Nessun budget assegnato per questo mese." actionLabel="Aggiungi il tuo primo budget" onAction={() => app.go('budget')} /> :
-              <div style={{ display:'flex', flexDirection:'column', gap:'4px' }}>
-                {worst.map(r => (
-                  <div key={r.id} style={{ display:'flex', alignItems:'center', gap:'10px' }}>
-                    <Light level={r.level} P={P} />
-                    <div style={{ flex:1, minWidth:0 }}>
-                      <HBar C={C} P={P} label={r.name} value={r.spent} prev={r.budget} max={maxWorst} color={levelOf(r.level,P).color}
-                        rightText={e0(r.spent) + ' / ' + e0(r.budget)} onClick={() => drillMonth(month, { categoryId:r.id, type:'Expense' })} />
-                    </div>
-                  </div>
-                ))}
-                <div style={{ fontSize:'11px', color:C.t2, marginTop:'4px' }}>La tacca indica il budget della categoria.</div>
-              </div>}
-          </Panel>
-          <Panel C={C} title="Ultimi movimenti" right={<button onClick={() => app.go('transactions')} style={{ border:'none', background:'transparent', color:P.accent, fontWeight:600, fontSize:'12.5px', cursor:'pointer', whiteSpace:'nowrap' }}>Vedi tutti</button>}>
-            {latest.length === 0 ? <Empty C={C} text="Non hai ancora registrato movimenti." actionLabel="Aggiungi un movimento" onAction={() => app.newTransaction()} /> :
-              <div style={{ display:'flex', flexDirection:'column' }}>
-                {latest.map(t => {
-                  const isInc = t.type==='Income', isTr = t.type==='Transfer';
-                  return (
-                    <button key={t.id} onClick={() => app.editTransaction(t)} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'10px', padding:'9px 0', border:'none', borderBottom:'1px solid '+C.b1, background:'transparent', color:C.t0, cursor:'pointer', textAlign:'left' }}>
-                      <span style={{ minWidth:0 }}>
-                        <span style={{ display:'block', fontSize:'13px', fontWeight:600, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{t.description}</span>
-                        <span style={{ display:'block', fontSize:'11.5px', color:C.t2 }}>{app.fmtDate(t.date)} · {isTr ? 'Trasferimento' : catName(t.categoryId||'__none__')} · {accName(t.accountId)}</span>
-                      </span>
-                      <span style={{ fontFamily:MONO, fontSize:'13px', fontWeight:600, color: isInc ? P.green : (isTr ? C.t1 : C.t0), flexShrink:0 }}>{(isInc ? '+' : (isTr ? '' : '−')) + app.fmtEur(pn(t.amount))}</span>
-                    </button>
-                  );
-                })}
-              </div>}
-          </Panel>
+  const renderOverview=()=>{
+    const D=daysIn(month),d=elapsedOf(month),prev=addM(month,-1);
+    const income=idx.inc[month]||0,spend=spentFor(idx,month,spendCats),saved=money(income-spend),rate=income>0?saved/income*100:null;
+    const nw=netWorthAt(month),prevNw=netWorthAt(prev),delta=money(nw-prevNw),liquid=liquidAt(month);
+    const rows=budgetRows(month),operating=rows.filter(r=>r.macro!=='risparmio');
+    const chartBudget=sumMoney(operating.map(r=>r.budget)),actualTotal=sumMoney(operating.map(r=>r.spent));
+    const remaining=money(chartBudget-actualTotal);
+    const ready=app.readyToAssignNow(),prev3=[1,2,3].map(i=>addM(month,-i)).filter(m=>m>=historyStart);
+    const coverage=prev3.length?estimateCoverage(liquid,prev3.map(m=>spentFor(idx,m,catsOfMacro(['fisse','essenziali'])))):null;
+    const mode=dash.chartMode==='variable'?'variable':'all';
+    const chartRows=operating.filter(r=>mode!=='variable'||VARIABLE_MACROS.includes(r.macro));
+    const chartSet=new Set(chartRows.map(r=>r.id));
+    const accMap=new Map(st.accounts.map(a=>[a.id,a])),categoryMap=new Map(st.categories.map(c=>[c.id,c]));
+    const daily=new Array(D+1).fill(0);
+    for(const t of idx.byMonth[month]||[]){
+      const id=t.type==='Transfer'&&isBudgetAccount(accMap.get(t.accountId))&&accMap.has(t.toAccountId)&&!isBudgetAccount(accMap.get(t.toAccountId))?(categoryMap.get(t.categoryId)?.type==='Expense'?t.categoryId:'__none__'):(t.type==='Expense'&&isBudgetAccount(accMap.get(t.accountId))?categoryKey(t,categoryMap):'');
+      if(chartSet.has(id)){const day=Number(t.date.slice(-2));daily[day]=money(daily[day]+pn(t.amount));}
+    }
+    const cumulative=daily.reduce((a,v,i)=>{a.push(money((i?a[i-1]:0)+v));return a;},[]);
+    const cb=sumMoney(chartRows.map(r=>r.budget)),cf=sumMoney(chartRows.map(r=>r.forecast));
+    const lineColor=cf>cb&&cb>0?P.amber:'#5b8def';
+    const alerts=rows.filter(r=>r.dev>0.005||r.spent>r.budget+0.005).sort((a,b)=>b.dev-a.dev).slice(0,4);
+    const latest=(idx.byMonth[month]||[]).slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5);
+    const planned=st.transactions.filter(t=>(t.planned||t.date>today)&&t.date<=today).length;
+    const missingAccount=st.transactions.filter(t=>!accMap.has(t.accountId)||(t.type==='Transfer'&&!accMap.has(t.toAccountId))).length;
+    const stale=st.accounts.filter(isInvest).filter(a=>!lastValuation(a,valuations,cutoff(month),today)||lastValuation(a,valuations,cutoff(month),today).month!==month).length;
+    return <React.Fragment>
+      <section className="fp-hero" style={{background:'linear-gradient(120deg,'+C.bg2+','+C.bg1+')',border:'1px solid '+C.b2,borderRadius:'18px',padding:isMobile?'20px':'26px',marginBottom:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',gap:10,alignItems:'center'}}>
+          <span style={{color:C.t1,fontSize:13,fontWeight:600}}>Patrimonio netto</span>
+          <button onClick={()=>app.goDashTab('patrimonio')} className="fp-text-button" style={{color:P.accent}}>Dettaglio ›</button>
         </div>
-      </React.Fragment>
-    );
+        <div className="fp-hero-amount" style={{fontFamily:MONO,color:C.t0,fontWeight:700,letterSpacing:'-1.6px',margin:'8px 0'}}>{e0(nw)}</div>
+        <div style={{fontSize:13,color:delta>=0?P.green:P.red,fontWeight:600}}>{signed(delta)} <span style={{color:C.t2,fontWeight:500}}>rispetto a {abbr(prev)}</span></div>
+        {stale>0?<div style={{marginTop:10,fontSize:12,color:P.amber}}>Valore indicativo: {stale} conti di investimento da aggiornare.</div>:null}
+      </section>
+      <div style={kpiGrid}>
+        <KpiCard C={C} P={P} label="Liquidità del budget" value={e0(liquid)} compare="Conti liquidi inclusi nel budget" onClick={()=>app.go('accounts')}/>
+        <KpiCard C={C} P={P} label="Da assegnare · oggi" value={e0(ready)} valueColor={ready<0?P.red:P.green} compare={ready<0?'Somme impegnate oltre la cassa':'Fondi non ancora impegnati'} onClick={()=>app.go('budget')}/>
+        <KpiCard C={C} P={P} label="Spese del mese" value={e0(spend)} compare={'Entrate '+e0(income)} onClick={()=>app.goDashTab('spese')}/>
+        <KpiCard C={C} P={P} label="Risparmio del mese" value={e0(saved)} valueColor={saved<0?P.red:P.green} compare={rate==null?'Nessuna entrata':pctTxt(rate)+' delle entrate'} onClick={()=>app.goDashTab('entrate')}/>
+      </div>
+      {(missingAccount||planned)?<div style={{background:C.bg2,border:'1px solid '+C.b2,borderRadius:12,padding:12,marginBottom:14,fontSize:13,color:P.amber}}>
+        {missingAccount?<div>Attenzione: {missingAccount} movimenti collegati a conti non più presenti. Verifica lo storico.</div>:null}
+        {planned?<button className="fp-text-button" style={{color:P.amber}} onClick={()=>app.showPlanned()}>Hai {planned} movimenti programmati da confermare ›</button>:null}
+      </div>:null}
+      <Panel C={C} title="Andamento del budget" sub={chartBudget>0?e0(Math.max(0,actualTotal))+' utilizzati su '+e0(chartBudget)+' · '+(remaining>=0?e0(remaining)+' residui':e0(-remaining)+' oltre le somme assegnate'):'Assegna fondi alle categorie per confrontare il consumo.'} style={{marginBottom:16}}
+        right={<Segmented C={C} value={mode} onChange={v=>setDash({chartMode:v})} options={ [['all','Tutto'],['variable','Variabili']] }/>}>
+        {chartRows.length?<><CumulativeChart C={C} P={P} D={D} budget={cb} actual={cumulative} elapsed={d} forecastEnd={month===cur?cf:null} lineColor={lineColor} onDay={day=>{const dt=month+'-'+String(day).padStart(2,'0');drill(dt,dt,{accountId:'',type:'',budgetOnly:true,budgetCategoryIds:[...chartSet]});}}/>
+          <Legend C={C} items={[{color:'#5b8def',label:'Consumo effettivo'},{color:C.t2,label:'Ritmo ideale',dash:'5 4'},{color:lineColor,label:'Previsione',dash:'1.5 4'}]}/>
+        </>:<Empty C={C} text="Nessuna attività di budget nel mese." actionLabel="Apri Budget" onAction={()=>app.go('budget')}/>}
+      </Panel>
+      <div style={grid2}>
+        <Panel C={C} title="Da controllare" right={<button className="fp-text-button" style={{color:P.accent}} onClick={()=>app.goDashTab('budgetvs')}>Analisi ›</button>}>
+          {alerts.length?alerts.map(r=><div key={r.id} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0'}}><Light level={r.spent>r.budget?'bad':'warn'} P={P}/><div style={{flex:1,minWidth:0}}><HBar C={C} P={P} label={r.name} value={r.spent} prev={r.budget} max={Math.max(1,r.budget,r.forecast,r.spent)} color={P.amber} rightText={e0(r.spent)+' / '+e0(r.budget)} onClick={()=>drillMonth(month,{categoryId:r.id,accountId:'',budgetOnly:true})}/></div></div>):<Empty C={C} text="Nessuno scostamento previsto nelle categorie."/>}
+          {coverage!=null?<div style={{borderTop:'1px solid '+C.b1,marginTop:10,paddingTop:12,fontSize:13,color:C.t1}}>Copertura spese essenziali <b style={{color:C.t0}}>{coverage.toFixed(1).replace('.',',')} mesi</b></div>:null}
+        </Panel>
+        <Panel C={C} title="Ultimi movimenti" right={<button className="fp-text-button" style={{color:P.accent}} onClick={()=>app.go('transactions')}>Tutti ›</button>}>
+          {latest.length?latest.map(t=><button key={t.id} onClick={()=>app.editTransaction(t)} style={{width:'100%',display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,padding:'12px 0',border:0,borderBottom:'1px solid '+C.b1,background:'transparent',color:C.t0,cursor:'pointer',textAlign:'left'}}>
+            <span style={{minWidth:0}}><span style={{display:'block',fontSize:13,fontWeight:650,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{t.description}</span><span style={{fontSize:11.5,color:C.t2}}>{app.fmtDate(t.date)} · {t.type==='Transfer'?'Giroconto':catName(t.categoryId||'__none__')}</span></span>
+            <span style={{fontFamily:MONO,fontSize:13,fontWeight:650,color:t.type==='Income'?P.green:C.t0,flexShrink:0}}>{t.type==='Income'?'+':t.type==='Expense'?'−':''}{app.fmtEur(t.amount)}</span>
+          </button>):<Empty C={C} text="Nessun movimento registrato nel mese." actionLabel="Nuovo movimento" onAction={()=>app.newTransaction()}/>}
+        </Panel>
+      </div>
+    </React.Fragment>;
   };
 
   /* ============================== 2. SPESE ============================== */
   const renderSpese = () => {
     const macroF = dash.macro || '';
-    const cats = macroF ? catsOfMacro([macroF]) : spendCats;
+    const cats=macroF?catsOfMacro([macroF]):spendCats;
     const catSet = {}; cats.forEach(c => { catSet[c.id] = 1; }); if(!macroF) catSet.__none__ = 1;
-    const totals = (months) => { const m = {}; months.forEach(mo => { Object.keys(idxA.exp[mo]||{}).forEach(k => { if(catSet[k]) m[k] = (m[k]||0) + idxA.exp[mo][k]; }); }); return m; };
-    const curT = totals(periodMonths), prevT = totals(prevPeriodMonths);
+    const totals=(months,source=idxA)=>{const m={};months.forEach(mo=>Object.keys(source.exp[mo]||{}).forEach(k=>{if(catSet[k])m[k]=money((m[k]||0)+source.exp[mo][k]);}));return m;};
+    const curT=totals(periodMonths),prevT=totals(prevPeriodMonths,prevIdxA);
     const total = sum(Object.values(curT)), prevTotal = sum(Object.values(prevT));
     const change = prevTotal > 0 ? ((total - prevTotal) / prevTotal) * 100 : null;
-    const periodTxns = []; periodMonths.forEach(mo => (idxA.byMonth[mo]||[]).forEach(t => { if(t.type==='Expense' && catSet[t.categoryId||'__none__']) periodTxns.push(t); }));
+    const periodTxns = []; periodMonths.forEach(mo => (idxA.byMonth[mo]||[]).forEach(t => { if(t.type==='Expense'&&catSet[categoryKey(t,new Map(st.categories.map(c=>[c.id,c])))])periodTxns.push(t); }));
     const elapsedDays = sum(periodMonths.map(elapsedOf));
     const daily = elapsedDays > 0 ? total / elapsedDays : 0;
 
@@ -853,7 +748,7 @@ export default function Dashboard({ app }){
                 {rows.map((r,i) => (
                   <HBar key={r.id} C={C} P={P} label={r.name} value={r.value} prev={r.prev} max={maxV} color={r.id==='__other__' ? C.t3 : PALETTE[i % PALETTE.length]}
                     rightText={e0(r.value) + ' · ' + pctTxt(total > 0 ? (r.value/total)*100 : 0)} active={selCat === r.id}
-                    onClick={r.id==='__other__' ? () => setShowAllCats(true) : (r.id==='__none__' ? () => drill(fromMo+'-01', app.lastDayOf(toMo), { type:'Expense' }) : () => setDash({ spendCat: selCat===r.id ? '' : r.id }))} />
+                    onClick={r.id==='__other__' ? () => setShowAllCats(true) : (r.id==='__none__' ? () => drill(fromMo+'-01', app.lastDayOf(toMo), {type:'Expense',categoryId:'__none__'}) : () => setDash({ spendCat: selCat===r.id ? '' : r.id }))} />
                 ))}
                 {(!collapsed && showAllCats && rows.length > 8) ? <button onClick={() => setShowAllCats(false)} style={{ alignSelf:'flex-start', marginTop:'6px', border:'none', background:'transparent', color:P.accent, fontWeight:600, fontSize:'12px', cursor:'pointer', padding:0 }}>Raggruppa le minori in «Altro»</button> : null}
               </div>}
@@ -914,7 +809,7 @@ export default function Dashboard({ app }){
         const mk = macroOf(c.id);
         let proposal;
         if(mk === 'fisse' || mk === 'risparmio') proposal = budCat(month, c.id);
-        else proposal = (forecastCat(c.id, month) + spentCat(idx, addM(month,-1), c.id) + spentCat(idx, addM(month,-2), c.id)) / 3;
+        else {const history=[month,addM(month,-1),addM(month,-2)].filter(m=>m>=historyStart);const projected=history.length?sum(history.map(m=>forecastCat(c.id,m)))/history.length:0;proposal=Math.max(0,projected-Math.max(0,budgetFunds(month,c.id)-forecastCat(c.id,month)));}
         proposal = Math.round(proposal);
         return { id:c.id, name:c.name, macro:mk, current:budCat(next, c.id), proposal, value: String(proposal) };
       });
@@ -922,7 +817,9 @@ export default function Dashboard({ app }){
     };
     const confirmPlan = () => {
       if(!plan || !app.store) return;
-      const entries = plan.lines.map(l => [l.id, Math.max(0, pn(l.value))]);
+      const entries=plan.lines.map(l=>[l.id,parseAmount(l.value)]);
+      if(entries.some(([,v])=>v==null||v<0)){alert('Controlla gli importi proposti.');return;}
+      if(plan.lines.some(l=>l.current!==0)&&!window.confirm('Sostituire anche le assegnazioni già presenti nel mese?'))return;
       if(app.store.upsertBudgets) app.store.upsertBudgets(plan.month, entries);
       else entries.forEach(e => app.store.upsertBudget(plan.month, e[0], e[1]));
       app.refresh(); setPlan(null);
@@ -934,24 +831,24 @@ export default function Dashboard({ app }){
     return (
       <React.Fragment>
         <div style={kpiGrid}>
-          <KpiCard C={C} P={P} label="Budget totale" value={e0(budTot)} compare={'Spese pianificate di ' + abbr(month)} />
-          <KpiCard C={C} P={P} label="Consuntivo a oggi" value={e0(spentTot)} compare={budTot > 0 ? pctTxt((spentTot/budTot)*100) + ' del budget' : 'Nessun budget'} />
+          <KpiCard C={C} P={P} label="Fondi disponibili a inizio mese" value={e0(budTot)} compare={'Assegnazioni e avanzi di '+abbr(month)} />
+          <KpiCard C={C} P={P} label="Attività di budget" value={e0(spentTot)} compare={budTot > 0 ? pctTxt((spentTot/budTot)*100) + ' del budget' : 'Nessun budget'} />
           <KpiCard C={C} P={P} label="Previsione a fine mese" value={e0(fcTot)} level={totLevel} compare={month < cur ? 'Mese chiuso: coincide col consuntivo' : 'Fisse residue + ritmo delle variabili'} />
           <KpiCard C={C} P={P} label="Scostamento previsto" value={signed(devTot)} valueColor={devTot > 0.5 ? P.red : (devTot < -0.5 ? P.green : C.t0)} level={totLevel} compare={devTotPct == null ? '—' : signedPct(devTotPct) + ' rispetto al budget'} />
         </div>
         {earlyNote ? <div style={{ fontSize:'12px', color:C.t1, marginBottom:'12px' }}>{earlyNote}</div> : null}
         {rows.length === 0 ? <Panel C={C}><Empty C={C} text={'Nessun budget assegnato per ' + app.monthLabel(month) + '.'} actionLabel="Aggiungi il tuo primo budget" onAction={() => app.go('budget')} /></Panel> : (
           <React.Fragment>
-            <Panel C={C} title="Scostamenti per categoria" sub="Semaforo su previsione ÷ budget: sotto 90% in linea, 90–100% attenzione, oltre 100% fuori. In evidenza solo gli scostamenti oltre ±10% e 20 €." style={{ marginBottom:'16px' }}>
+            <Panel C={C} title="Scostamenti per categoria" sub="Fondi = assegnato + avanzi. Attività = uscite e giroconti verso conti fuori budget. Previsioni indicative." style={{ marginBottom:'16px' }}>
               <div style={{ overflowX:'auto', margin:'0 -4px' }}>
                 <table style={{ width:'100%', borderCollapse:'collapse', minWidth: isMobile ? '560px' : 0 }}>
                   <thead><tr>
                     <th style={Object.assign({}, th, { textAlign:'left' })}>Categoria</th>
-                    <th style={th}>Budget</th><th style={th}>Consuntivo</th><th style={th}>% usato</th><th style={th}>Previsione</th><th style={th}>Scostamento</th><th style={Object.assign({}, th, { textAlign:'center' })}> </th>
+                    <th style={th}>Fondi</th><th style={th}>Attività</th><th style={th}>% usato</th><th style={th}>Previsione</th><th style={th}>Scostamento</th><th style={Object.assign({}, th, { textAlign:'center' })}> </th>
                   </tr></thead>
                   <tbody>
                     {rows.map(r => (
-                      <tr key={r.id} onClick={() => drillMonth(month, { categoryId:r.id, type:'Expense' })} style={{ cursor:'pointer', opacity: r.significant ? 1 : 0.62 }}>
+                      <tr key={r.id} onClick={()=>drillMonth(month,{categoryId:r.id,accountId:'',budgetOnly:true})} style={{ cursor:'pointer', opacity: r.significant ? 1 : 0.62 }}>
                         <td style={Object.assign({}, td, { textAlign:'left', fontFamily:'inherit', fontSize:'13px', fontWeight: r.significant ? 700 : 500, maxWidth:'200px', overflow:'hidden', textOverflow:'ellipsis' })}>{r.name}</td>
                         <td style={td}>{e0(r.budget)}</td>
                         <td style={td}>{e0(r.spent)}</td>
@@ -1037,7 +934,7 @@ export default function Dashboard({ app }){
     const spOf = (months, cats) => sum(months.map(mo => spentFor(idxA, mo, cats || spendCats)));
     const I = incOf(periodMonths), S = spOf(periodMonths), Sv = I - S;
     const rate = I > 0 ? (Sv / I) * 100 : null;
-    const Ip = incOf(prevPeriodMonths), Sp = spOf(prevPeriodMonths); const rateP = Ip > 0 ? ((Ip - Sp) / Ip) * 100 : null;
+    const Ip=sumMoney(prevPeriodMonths.map(m=>prevIdxA.inc[m]||0)),Sp=sumMoney(prevPeriodMonths.map(m=>spentFor(prevIdxA,m,spendCats))); const rateP = Ip > 0 ? ((Ip - Sp) / Ip) * 100 : null;
     const m12 = monthsBack(month, 12);
     const I12 = incOf(m12), S12 = spOf(m12); const rate12 = I12 > 0 ? ((I12 - S12) / I12) * 100 : null;
     const rateLevel = (r) => r == null ? null : (r >= savingsTarget ? 'ok' : (r >= 10 ? 'warn' : 'bad'));
@@ -1062,7 +959,7 @@ export default function Dashboard({ app }){
     // Entrate per fonte
     const srcCur = {}, srcPrev = {};
     periodMonths.forEach(mo => Object.keys(idxA.incCat[mo]||{}).forEach(k => { srcCur[k] = (srcCur[k]||0) + idxA.incCat[mo][k]; }));
-    prevPeriodMonths.forEach(mo => Object.keys(idxA.incCat[mo]||{}).forEach(k => { srcPrev[k] = (srcPrev[k]||0) + idxA.incCat[mo][k]; }));
+    prevPeriodMonths.forEach(mo => Object.keys(prevIdxA.incCat[mo]||{}).forEach(k=>{srcPrev[k]=(srcPrev[k]||0)+prevIdxA.incCat[mo][k];}));
     const src = Object.keys(srcCur).map(k => ({ id:k, name:catName(k), value:srcCur[k], prev:srcPrev[k]||0 })).sort((a,b) => b.value - a.value);
     const srcMax = Math.max(1, ...src.map(s => Math.max(s.value, s.prev)));
     const aom = app.ageOfMoney(periodMonths, dash.accountId || '');
@@ -1078,7 +975,7 @@ export default function Dashboard({ app }){
           <KpiCard C={C} P={P} label={'Entrate · ' + periodLabel} value={e0(I)} compare={'Prima: ' + e0(Ip) + ' (' + prevLabel + ')'} />
           <KpiCard C={C} P={P} label="Risparmiato" value={e0(Sv)} valueColor={Sv < 0 ? P.red : C.t0} compare={'Prima: ' + e0(Ip - Sp)} />
           <KpiCard C={C} P={P} label="Tasso di risparmio" value={pctTxt(rate)} level={rateLevel(rate)} compare={'Obiettivo ' + Math.round(savingsTarget) + '% · prima ' + pctTxt(rateP)} />
-          <KpiCard C={C} P={P} label="Media ultimi 12 mesi" value={pctTxt(rate12)} level={rateLevel(rate12)} compare={'Età del denaro: ' + (aom == null ? '—' : aom + ' giorni')} />
+          <KpiCard C={C} P={P} label="Media ultimi 12 mesi" value={pctTxt(rate12)} level={rateLevel(rate12)} compare={'Autonomia stimata: ' + (aom == null ? '—' : aom + ' giorni')} />
         </div>
         {!hasData ? <Panel C={C}><Empty C={C} text="Registra entrate e spese per vedere quanto riesci a mettere da parte." actionLabel="Aggiungi un movimento" onAction={() => app.newTransaction()} /></Panel> : (
           <React.Fragment>
@@ -1095,7 +992,7 @@ export default function Dashboard({ app }){
             <div style={Object.assign({}, grid2, { marginTop:'16px' })}>
               <Panel C={C} title={'Regola ' + rule.needs + '/' + rule.wants + '/' + rule.savings}
                 sub={'Come si dividono le entrate di ' + periodLabel + ': necessità (fisse + essenziali), desideri (discrezionali), risparmio (quanto resta).'}
-                right={<button onClick={() => setEditTargets(!editTargets)} style={{ border:'none', background:'transparent', color:P.accent, fontWeight:600, fontSize:'12.5px', cursor:'pointer', whiteSpace:'nowrap' }}>{editTargets ? 'Fatto' : 'Modifica target'}</button>}>
+                right={<button onClick={()=>{setRuleDraft({needs:rule.needs,wants:rule.wants,savings:rule.savings,target:savingsTarget});setEditTargets(!editTargets);}} style={{ border:'none', background:'transparent', color:P.accent, fontWeight:600, fontSize:'12.5px', cursor:'pointer', whiteSpace:'nowrap' }}>{editTargets ? 'Fatto' : 'Modifica target'}</button>}>
                 {I <= 0 ? <Empty C={C} text="Nessuna entrata nel periodo." /> : (
                   <React.Fragment>
                     <div style={{ position:'relative', height:'26px', display:'flex', borderRadius:'7px', overflow:'hidden', background:C.b1 }}>
@@ -1119,14 +1016,10 @@ export default function Dashboard({ app }){
                     {saved < 0 ? <div style={{ marginTop:'10px', fontSize:'12px', color:P.red }}>Nel periodo hai speso {e0(-saved)} più delle entrate.</div> : null}
                   </React.Fragment>
                 )}
-                {editTargets ? (
-                  <div style={{ display:'flex', flexWrap:'wrap', gap:'10px 16px', marginTop:'14px', paddingTop:'12px', borderTop:'1px solid '+C.b1, fontSize:'12.5px', color:C.t1, alignItems:'center' }}>
-                    <label style={{ display:'flex', alignItems:'center', gap:'6px' }}>Necessità {numInput(rule.needs, (v) => saveSettings({ rule:Object.assign({}, rule, { needs:v }) }), 'Target necessità')}%</label>
-                    <label style={{ display:'flex', alignItems:'center', gap:'6px' }}>Desideri {numInput(rule.wants, (v) => saveSettings({ rule:Object.assign({}, rule, { wants:v }) }), 'Target desideri')}%</label>
-                    <label style={{ display:'flex', alignItems:'center', gap:'6px' }}>Risparmio {numInput(rule.savings, (v) => saveSettings({ rule:Object.assign({}, rule, { savings:v }) }), 'Target risparmio')}%</label>
-                    <label style={{ display:'flex', alignItems:'center', gap:'6px' }}>Obiettivo tasso di risparmio {numInput(savingsTarget, (v) => saveSettings({ savingsTarget:v }), 'Obiettivo tasso di risparmio')}%</label>
-                  </div>
-                ) : null}
+                {editTargets&&ruleDraft?<div style={{borderTop:'1px solid '+C.b1,marginTop:14,paddingTop:12,display:'grid',gap:10}}>
+                  {[['needs','Necessità'],['wants','Desideri'],['savings','Risparmio'],['target','Obiettivo tasso di risparmio']].map(([key,label])=><label key={key} style={{display:'flex',justifyContent:'space-between',gap:10,alignItems:'center',fontSize:13}}>{label}<input inputMode="decimal" aria-label={label} value={ruleDraft[key]} onChange={e=>setRuleDraft({...ruleDraft,[key]:e.target.value})} style={{width:75,padding:8,borderRadius:8,border:'1px solid '+C.b2,background:C.bg0,color:C.t0,textAlign:'right'}}/></label>)}
+                  <button className="fp-primary" onClick={()=>{const vals=['needs','wants','savings','target'].map(k=>parseAmount(ruleDraft[k]));if(vals.some(x=>x==null||x<0||x>100)||Math.abs(vals[0]+vals[1]+vals[2]-100)>.001){alert('Le tre quote devono sommare a 100% e tutti i valori devono essere tra 0 e 100.');return;}saveSettings({rule:{needs:vals[0],wants:vals[1],savings:vals[2]},savingsTarget:vals[3]});setEditTargets(false);}}>Salva obiettivi</button>
+                </div>:null}
               </Panel>
               <Panel C={C} title="Entrate per fonte" sub={'Categorie di entrata nel periodo; la tacca indica il ' + prevLabel + '.'}>
                 {src.length === 0 ? <Empty C={C} text="Nessuna entrata nel periodo." /> :
@@ -1154,10 +1047,11 @@ export default function Dashboard({ app }){
     const dM = nw - nwPrev, d12 = nw - nw12;
     const pctOf = (d, base) => Math.abs(base) > 0.5 ? (d / Math.abs(base)) * 100 : null;
     const prev3 = [0,1,2].map(k => addM(month,-k));
-    const loanAccs = st.accounts.filter(a => a.type==='Loan' || bal.at(a.id, month) < -0.5);
-    const avgInflow = (a) => Math.max(0, sum(prev3.map(mo => bal.inflow(a.id, mo))) / 3);
+    const loanAccs=st.accounts.filter(a=>a.type==='Loan'||bookAt(a,month)<-.5);
+    const full=prev3.filter(m=>m<cur&&m>=historyStart);
+    const avgInflow=a=>full.length?sumMoney(st.transactions.filter(t=>isActual(t,today)&&t.type==='Transfer'&&t.toAccountId===a.id&&full.includes(t.date.slice(0,7))).map(t=>t.amount))/full.length:0;
     const payments = sum(loanAccs.map(avgInflow));
-    const inc3 = sum(prev3.map(mo => idx.inc[mo]||0)) / 3;
+    const inc3=full.length?sumMoney(full.map(m=>idx.inc[m]||0))/full.length:0;
     const dti = (loanAccs.length && inc3 > 0) ? (payments / inc3) * 100 : null;
     const dtiLevel = dti == null ? null : (dti < 30 ? 'ok' : (dti <= 35 ? 'warn' : 'bad'));
     const hasAccounts = st.accounts.length > 0;
@@ -1168,7 +1062,7 @@ export default function Dashboard({ app }){
           <KpiCard C={C} P={P} label="Patrimonio netto" value={mask(e0(nw))} compare={'Fine ' + abbr(month)} />
           <KpiCard C={C} P={P} label="Variazione del mese" value={mask(signed(dM))} valueColor={dM >= 0 ? P.green : P.red} compare={(dM >= 0 ? '▲ ' : '▼ ') + signedPct(pctOf(dM, nwPrev)) + ' su ' + abbr(addM(month,-1))} />
           <KpiCard C={C} P={P} label="Variazione 12 mesi" value={mask(signed(d12))} valueColor={d12 >= 0 ? P.green : P.red} compare={(d12 >= 0 ? '▲ ' : '▼ ') + signedPct(pctOf(d12, nw12)) + ' su ' + abbr(addM(month,-12))} />
-          <KpiCard C={C} P={P} label="Rate / reddito" value={dti == null ? '—' : pctTxt(dti)} level={dtiLevel} compare={loanAccs.length ? 'Rate medie ' + e0(payments) + '/mese · soglia 30%' : 'Nessun prestito registrato'} />
+          <KpiCard C={C} P={P} label="Rimborsi capitale / reddito" value={dti == null ? '—' : pctTxt(dti)} level={dtiLevel} compare={loanAccs.length ? 'Rate medie ' + e0(payments) + '/mese · soglia 30%' : 'Nessun prestito registrato'} />
         </div>
         {!hasAccounts ? <Panel C={C}><Empty C={C} text="Aggiungi i tuoi conti per seguire il patrimonio nel tempo." actionLabel="Aggiungi un conto" onAction={() => app.newAccount()} /></Panel> : (
           <React.Fragment>
@@ -1198,11 +1092,11 @@ export default function Dashboard({ app }){
                   })}
                 </div>
               </Panel>
-              <Panel C={C} title="Debiti" sub="Rata media degli ultimi 3 mesi = trasferimenti in entrata sul conto del prestito.">
+              <Panel C={C} title="Debiti" sub="Capitale rimborsato nei mesi completi precedenti (giroconti in entrata). Interessi e commissioni vanno registrati separatamente.">
                 {loanAccs.length === 0 ? <Empty C={C} text="Nessun debito. Per seguire un prestito, crea un conto di tipo «Prestito / mutuo» con saldo iniziale negativo e registra le rate come trasferimenti verso quel conto." /> :
                   <div style={{ display:'flex', flexDirection:'column', gap:'14px' }}>
                     {loanAccs.map(a => {
-                      const residual = Math.max(0, -bal.at(a.id, month));
+                      const residual=Math.max(0,-bookAt(a,month));
                       const initial = Math.max(0, -pn(a.initialBalance));
                       const repaid = initial > 0 ? Math.max(0, Math.min(100, (1 - residual/initial) * 100)) : null;
                       const pay = avgInflow(a);
@@ -1220,13 +1114,13 @@ export default function Dashboard({ app }){
                             </div>
                           ) : null}
                           <div style={{ fontSize:'12px', color:C.t1, lineHeight:1.55 }}>
-                            {pay > 0 ? <span>Rata media {e0(pay)}/mese · estinzione stimata {app.monthLabel(addM(month, left))}</span> : <span>Nessuna rata registrata negli ultimi 3 mesi.</span>}
+                            {pay > 0 ? <span>Rata media {e0(pay)}/mese · estinzione teorica {app.monthLabel(addM(month, left))}</span> : <span>Nessuna rata registrata negli ultimi 3 mesi.</span>}
                             {residual > 0 ? <span style={{ display:'block' }}>Con +100 €/mese: {pay > 0 ? ('finisci ' + Math.max(0, left - leftFaster) + ' mesi prima') : ('estinto in ' + leftFaster + ' mesi')}.</span> : null}
                           </div>
                         </div>
                       );
                     })}
-                    <div style={{ fontSize:'11px', color:C.t2 }}>Il calcolo degli interessi risparmiati richiede il tasso del finanziamento, che non è ancora tra i dati del conto.</div>
+                    <div style={{ fontSize:'11px', color:C.t2 }}>Stima puramente aritmetica basata sul capitale rimborsato, non un piano di ammortamento: non considera interessi futuri, variazioni del tasso o costi.</div>
                   </div>}
               </Panel>
             </div>
@@ -1246,9 +1140,10 @@ export default function Dashboard({ app }){
     const selAcc = invAccs.find(a => a.id === dash.invAccount);
     const globalStart = st.transactions.reduce((m, t) => (t.date && (!m || t.date < m)) ? t.date : m, '');
     const sel = selAcc ? [selAcc] : invAccs;
-    const endDate = (mo) => mo === cur ? today : app.lastDayOf(mo);
+    const endDate=mo=>cutoff(mo);
     const ms = (d) => new Date(d + 'T12:00:00').getTime();
     const startDate = (a) => {
+      if(a.initialDate)return a.initialDate;
       const c = [];
       if(invFlows.first[a.id]) c.push(invFlows.first[a.id]);
       const v = (valsByAcc[a.id] || [])[0]; if(v) c.push(v.month + '-01');
@@ -1256,13 +1151,13 @@ export default function Dashboard({ app }){
       return c.length ? c.sort()[0] : (globalStart || null);
     };
     const capitalAt = (a, mo) => {
-      const end = app.lastDayOf(mo);
-      return Math.max(0, pn(a.initialBalance)) - sum((invFlows.m[a.id] || []).filter(f => f.date <= end).map(f => f.v));
+      const end=endDate(mo);
+      return money((!a.initialDate||a.initialDate<=end?Math.max(0,pn(a.initialBalance)):0)-sumMoney((invFlows.m[a.id]||[]).filter(f=>f.date<=end).map(f=>f.v)));
     };
     const flowsFor = (a, mo) => {
       const end = endDate(mo); const out = [];
       const init = pn(a.initialBalance); const sd = startDate(a);
-      if(init > 0 && sd) out.push({ t: ms(sd), v: -init });
+      if(init > 0 && sd && sd<=end) out.push({ t: ms(sd), v: -init });
       (invFlows.m[a.id] || []).forEach(f => { if(f.date <= end) out.push({ t: ms(f.date), v: f.v }); });
       out.push({ t: ms(end), v: accVal(a, mo) });
       return out;
@@ -1283,7 +1178,7 @@ export default function Dashboard({ app }){
     const prev = perfOf(sel, prevMo);
     const dValue = now.value - prev.value, dCapital = now.capital - prev.capital, dMarket = dValue - dCapital;
     const yearStart = month.slice(0,4) + '-01-01';
-    const contribYear = -sum([].concat(...sel.map(a => invFlows.m[a.id] || [])).filter(f => f.date >= yearStart && f.date <= app.lastDayOf(month)).map(f => f.v));
+    const contribYear = -sum([].concat(...sel.map(a => invFlows.m[a.id] || [])).filter(f => f.date >= yearStart && f.date<=endDate(month)).map(f => f.v));
     const missing = sel.filter(a => !(valsByAcc[a.id] || []).some(v => v.month === month));
     const lastVal = (a) => { const arr = valsByAcc[a.id] || []; const v = arr.filter(x => x.month <= month).slice(-1)[0]; return v ? v.month : null; };
 
@@ -1316,12 +1211,13 @@ export default function Dashboard({ app }){
     };
     const saveDraft = () => {
       if(!valDraft || !app.store) return;
-      const entries = Object.keys(valDraft.values).filter(id => String(valDraft.values[id]).trim() !== '').map(id => [id, pn(valDraft.values[id])]);
+      const entries=Object.keys(valDraft.values).filter(id=>String(valDraft.values[id]).trim()!=='').map(id=>[id,parseAmount(valDraft.values[id]),endDate(valDraft.month)]);
+      if(entries.some(([,v])=>v==null||v<0)){alert('Inserisci valori validi e non negativi.');return;}
       if(app.store.upsertValuations) app.store.upsertValuations(valDraft.month, entries);
       else entries.forEach(e => { const ex = valuations.find(v => v.accountId === e[0] && v.month === valDraft.month); if(ex) app.store.update('Valuations', ex.id, { value:e[1] }); else app.store.create('Valuations', { accountId:e[0], month:valDraft.month, value:e[1] }); });
       setValDraft(null); app.refresh(); app.forceUpdate();
     };
-    const removeVal = (v) => { if(!app.store) return; app.store.remove('Valuations', v.id); app.refresh(); app.forceUpdate(); };
+    const removeVal=v=>{if(app.store&&window.confirm('Eliminare questa valutazione di mercato?')){app.store.remove('Valuations',v.id);app.refresh();}};
     const history = valuations.filter(v => sel.some(a => a.id === v.accountId)).sort((a,b) => b.month.localeCompare(a.month)).slice(0, 12);
     const accById = {}; st.accounts.forEach(a => { accById[a.id] = a; });
     const draftOpen = valDraft && valDraft.month === month;
@@ -1343,11 +1239,11 @@ export default function Dashboard({ app }){
           <KpiCard C={C} P={P} label="Valore di mercato" value={mask(e0(now.value))} level={missing.length ? 'warn' : null}
             compare={missing.length ? (missing.length === 1 ? missing[0].name + ' senza valore di ' : missing.length + ' conti senza valore di ') + abbr(month) : 'Valutato a fine ' + abbr(month)} />
           <KpiCard C={C} P={P} label="Capitale netto investito" value={mask(e0(now.capital))} compare={'Versato nel ' + month.slice(0,4) + ': ' + mask(e0(contribYear))} />
-          <KpiCard C={C} P={P} label="Guadagno latente" value={mask(signed(now.gain))} valueColor={gainColor(now.gain)}
+          <KpiCard C={C} P={P} label="Risultato netto stimato" value={mask(signed(now.gain))} valueColor={gainColor(now.gain)}
             compare={(now.gainPct == null ? '—' : signedPct(now.gainPct)) + ' sul capitale investito'} />
           <KpiCard C={C} P={P} label={now.annual != null ? 'Rendimento annuo' : 'Rendimento'} value={now.annual != null ? signedPct(now.annual) : signedPct(now.gainPct)}
             valueColor={gainColor(now.annual != null ? now.annual : (now.gainPct || 0))}
-            compare={now.annual != null ? 'Ponderato sui versamenti (XIRR)' : 'Meno di un anno di storico: non annualizzato'} />
+            compare={now.annual != null ? 'Ponderato sui versamenti (XIRR)' : (now.spanDays<365?'Meno di un anno: non annualizzato':'XIRR non calcolabile con i flussi disponibili')} />
           <KpiCard C={C} P={P} label={'Variazione di ' + abbr(month)} value={mask(signed(dValue))} valueColor={gainColor(dValue)}
             compare={'Versamenti ' + mask(signed(dCapital)) + ' · mercato ' + mask(signed(dMarket))} />
         </div>
@@ -1359,7 +1255,7 @@ export default function Dashboard({ app }){
           <Legend C={C} items={[{ color:'#e2b341', label:'Valore di mercato' }, { color:C.t1, label:'Capitale netto', dash:'5 4' }, { color:P.green, label:'Guadagno' }, { color:P.red, label:'Perdita' }]} />
         </Panel>
         <div style={grid2}>
-          <Panel C={C} title={'Valori di fine ' + abbr(month)} sub="Inserisci il valore di ogni conto letto dall'estratto del broker. Aggiorna anche il Patrimonio e il saldo del conto.">
+          <Panel C={C} title={(month===cur?'Valori al '+app.fmtDate(today):'Valori di fine '+abbr(month))} sub="Inserisci il valore alla data indicata, letto dall’estratto del broker. Senza aggiornamento il valore rimane stimato sui movimenti.">
             {month > cur ? <Empty C={C} text="Non puoi inserire il valore di un mese futuro." /> : !draftOpen ? (
               <React.Fragment>
                 <div style={{ display:'flex', flexDirection:'column' }}>
@@ -1439,7 +1335,7 @@ export default function Dashboard({ app }){
   const body = tab === 'spese' ? renderSpese() : tab === 'budgetvs' ? renderBudgetVs() : tab === 'entrate' ? renderEntrate() : tab === 'patrimonio' ? renderPatrimonio() : tab === 'investimenti' ? renderInvestimenti() : renderOverview();
   return (
     <div style={{ maxWidth:'1080px', margin:'0 auto' }}>
-      {tabsMobile}
+      {/* Navigazione per area nel layout principale. */}
       {header}
       {unclassifiedNote}
       {body}
